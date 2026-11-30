@@ -21,9 +21,18 @@ export interface NavigationState {
 	url: string;
 }
 
+export interface LoadFailure {
+	url: string;
+	description: string;
+	code: number;
+}
+
 export interface WebviewPaneOptions {
 	onOpenUrl: (url: string) => void;
 	onNavigate?: (state: NavigationState) => void;
+	onLoadFail?: (failure: LoadFailure) => void;
+	/** 主框架导航真正提交成功时触发；失败时会显示 Chromium 错误页，不会触发。 */
+	onCommitted?: () => void;
 }
 
 const OPEN_MARKER = '__MOYU_OPEN__';
@@ -50,11 +59,31 @@ export class WebviewPane {
 		});
 
 		this.webview.addEventListener('did-navigate', () => {
+			this.options.onCommitted?.();
 			this.emitNavigation();
 		});
 
 		this.webview.addEventListener('did-navigate-in-page', () => {
+			this.options.onCommitted?.();
 			this.emitNavigation();
+		});
+
+		this.webview.addEventListener('did-fail-load', (event: Event) => {
+			const detail = event as Event & {
+				errorCode?: number;
+				errorDescription?: string;
+				validatedURL?: string;
+				isMainFrame?: boolean;
+			};
+			// -3 是用户主动中断或重定向取消，子框架失败不影响整页，都不算加载失败。
+			if (detail.isMainFrame === false || detail.errorCode === -3) {
+				return;
+			}
+			this.reportLoadFailure(
+				detail.validatedURL || this.currentUrl,
+				detail.errorDescription ?? '',
+				detail.errorCode ?? 0,
+			);
 		});
 
 		this.webview.addEventListener('console-message', (event: Event) => {
@@ -84,6 +113,12 @@ export class WebviewPane {
 			this.emitNavigation(url);
 		} catch (error) {
 			console.error('摸鱼模式：网页加载失败', error);
+			const message = error instanceof Error ? error.message : '';
+			// 新导航取代旧导航时也会 reject，与 did-fail-load 的 -3 一样不算失败。
+			if (/ERR_ABORTED|\(-3\)/.test(message)) {
+				return;
+			}
+			this.reportLoadFailure(url, message, 0);
 		}
 	}
 
@@ -197,6 +232,10 @@ export class WebviewPane {
 
 	destroy(): void {
 		this.webview.remove();
+	}
+
+	private reportLoadFailure(url: string, description: string, code: number): void {
+		this.options.onLoadFail?.({ url, description, code });
 	}
 
 	private emitNavigation(url?: string): void {

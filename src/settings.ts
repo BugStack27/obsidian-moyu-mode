@@ -79,19 +79,26 @@ export class MoyuSettingTab extends PluginSettingTab {
 				.addText((text) => {
 					text.setPlaceholder('网址');
 					text.setValue(site.url);
-					text.onChange((value) => {
-						site.url = value.trim();
-						this.scheduleSave(() => this.plugin.updateSiteViews());
-					});
-					text.inputEl.addEventListener('blur', () => {
-						if (!site.url) {
+					// 输入期间只改草稿，失焦或回车才落盘，避免半截地址把网页标签重新加载。
+					let draft = site.url;
+					const commit = (): void => {
+						const normalized = draft ? normalizeUrl(draft) : '';
+						draft = normalized;
+						text.setValue(normalized);
+						if (normalized === site.url) {
 							return;
 						}
-						const normalized = normalizeUrl(site.url);
-						if (normalized !== site.url) {
-							site.url = normalized;
-							text.setValue(normalized);
-							this.scheduleSave(() => this.plugin.updateSiteViews());
+						site.url = normalized;
+						// 直接落盘并通知视图，避免与其他设置的防抖保存互相覆盖回调。
+						void this.plugin.saveSettings().then(() => this.plugin.updateSiteViews());
+					};
+					text.onChange((value) => {
+						draft = value.trim();
+					});
+					text.inputEl.addEventListener('blur', commit);
+					text.inputEl.addEventListener('keydown', (event) => {
+						if (event.key === 'Enter') {
+							commit();
 						}
 					});
 				})

@@ -2,9 +2,9 @@ import { DropdownComponent, ItemView, setIcon, ViewStateResult, WorkspaceLeaf } 
 import type MoyuPlugin from './main';
 import { WindowFocusWatcher } from './focus-watcher';
 import { MouseWatcher } from './mouse-watcher';
-import { SiteConfig } from './settings';
+import { normalizeUrl, SiteConfig } from './settings';
 import { TabWatcher } from './tab-watcher';
-import { NavigationState, WebviewPane } from './webview-pane';
+import { LoadFailure, NavigationState, WebviewPane } from './webview-pane';
 
 export const VIEW_TYPE_MOYU_WEB = 'moyu-webview';
 
@@ -20,6 +20,10 @@ export class MoyuWebView extends ItemView {
 	private backButton: HTMLButtonElement | null = null;
 	private forwardButton: HTMLButtonElement | null = null;
 	private addressEl: HTMLElement | null = null;
+	private bodyEl: HTMLElement | null = null;
+	private statusEl: HTMLElement | null = null;
+	private statusKind: 'empty' | 'error' | null = null;
+	private statusKey = '';
 	private eventsBound = false;
 
 	constructor(leaf: WorkspaceLeaf, private readonly plugin: MoyuPlugin) {
@@ -59,8 +63,10 @@ export class MoyuWebView extends ItemView {
 		this.backButton = null;
 		this.forwardButton = null;
 		this.addressEl = null;
-		this.backButton = null;
-		this.forwardButton = null;
+		this.bodyEl = null;
+		this.statusEl = null;
+		this.statusKind = null;
+		this.statusKey = '';
 
 		const sites = this.plugin.settings.sites;
 		this.siteId = this.resolveSiteId(sites);
@@ -87,6 +93,10 @@ export class MoyuWebView extends ItemView {
 		this.pane?.destroy();
 		this.pane = null;
 		this.dropdown = null;
+		this.bodyEl = null;
+		this.statusEl = null;
+		this.statusKind = null;
+		this.statusKey = '';
 		this.contentEl.removeClass('moyu-view');
 	}
 
@@ -129,8 +139,19 @@ export class MoyuWebView extends ItemView {
 		this.rebuildDropdown(sites);
 
 		const site = this.findSite(this.siteId);
-		if (site && site.url !== this.pane.getUrl()) {
-			void this.pane.load(site.url);
+		if (!site) {
+			return;
+		}
+		const url = site.url.trim() ? normalizeUrl(site.url) : '';
+		if (!url) {
+			this.showEmptyUrlState();
+		} else if (url !== this.pane.getUrl()) {
+			this.clearStatus();
+			void this.pane.load(url);
+		} else if (this.statusKind === 'empty') {
+			// 网址被清空后又填回同一个地址：重新加载一次，顺便覆盖之前的失败错误页。
+			this.clearStatus();
+			void this.pane.load(url);
 		}
 		this.refreshTabHeader();
 	}
@@ -219,20 +240,40 @@ export class MoyuWebView extends ItemView {
 	}
 
 	private mountPane(sites: SiteConfig[]): void {
-		const body = this.contentEl.createDiv({ cls: 'moyu-body' });
-		this.pane = new WebviewPane(body, {
+		this.bodyEl = this.contentEl.createDiv({ cls: 'moyu-body' });
+		this.pane = new WebviewPane(this.bodyEl, {
 			onOpenUrl: (url) => {
 				void this.pane?.load(url);
 			},
 			onNavigate: (state) => {
 				this.updateNavigation(state);
 			},
+			onCommitted: () => {
+				// 失败时 Chromium 的错误页也会触发 dom-ready，只有真正提交成功才清掉提示。
+				if (this.statusKind === 'error') {
+					this.clearStatus();
+				}
+			},
+			onLoadFail: (failure) => {
+				this.showLoadErrorState(failure);
+			},
 		});
 
 		const site = this.findSite(this.siteId);
 		if (site) {
-			void this.pane.load(site.url);
+			this.loadSite(site);
 		}
+	}
+
+	/** 按站点网址加载；网址为空时给出说明，不触碰 webview。 */
+	private loadSite(site: SiteConfig): void {
+		const url = site.url.trim() ? normalizeUrl(site.url) : '';
+		if (!url) {
+			this.showEmptyUrlState();
+			return;
+		}
+		this.clearStatus();
+		void this.pane?.load(url);
 	}
 
 	private renderEmptyState(): void {
@@ -244,13 +285,93 @@ export class MoyuWebView extends ItemView {
 			});
 			const button = empty.createEl('button', { cls: 'mod-cta', text: '打开设置' });
 			button.addEventListener('click', () => {
-				const setting = (
-					this.app as unknown as {
-						setting?: { open(): void; openTabById(id: string): void };
-					}
-				).setting;
-				setting?.open();
-				setting?.openTabById(this.plugin.manifest.id);
+				this.openPluginSettings();
+			});
+		});
+	}
+
+	/** 打开插件自己的设置页，空状态里的按钮共用。 */
+	private openPluginSettings(): void {
+		const setting = (
+			this.app as unknown as {
+				setting?: { open(): void; openTabById(id: string): void };
+			}
+		).setting;
+		setting?.open();
+		setting?.openTabById(this.plugin.manifest.id);
+	}
+
+	/**
+	 * 在网页区域上方显示状态说明，样式与零站点空状态一致。
+	 * 同一状态重复上报时直接跳过，避免加载失败事件多次触发造成闪烁。
+	 */
+	private showStatus(kind: 'empty' | 'error', key: string, build: (status: HTMLElement) => void): void {
+		if (this.statusKind === kind && this.statusKey === key) {
+			return;
+		}
+		this.clearStatus();
+		if (!this.bodyEl) {
+			return;
+		}
+		this.bodyEl.addClass('moyu-has-status');
+		const status = this.bodyEl.createDiv({ cls: 'moyu-empty moyu-status' });
+		this.statusEl = status;
+		this.statusKind = kind;
+		this.statusKey = key;
+		build(status);
+		this.applyMediaState();
+	}
+
+	private clearStatus(): void {
+		if (!this.statusEl && !this.statusKind) {
+			return;
+		}
+		this.statusEl?.remove();
+		this.statusEl = null;
+		this.statusKind = null;
+		this.statusKey = '';
+		this.bodyEl?.removeClass('moyu-has-status');
+		this.applyMediaState();
+	}
+
+	private showEmptyUrlState(): void {
+		const name = this.findSite(this.siteId)?.name || '这个站点';
+		this.showStatus('empty', `empty-url:${this.siteId}:${name}`, (status) => {
+			status.createEl('p', { text: `${name}还没有填写网址。` });
+			status.createEl('p', {
+				cls: 'moyu-empty-hint',
+				text: '在插件设置里填写网址后，这个标签会自动加载页面。',
+			});
+			const button = status.createEl('button', { cls: 'mod-cta', text: '打开设置' });
+			button.addEventListener('click', () => {
+				this.openPluginSettings();
+			});
+		});
+	}
+
+	private showLoadErrorState(failure: LoadFailure): void {
+		this.showStatus('error', failure.url, (status) => {
+			status.createEl('p', { text: '网页加载失败。' });
+			const reason = failure.description ? `原因：${failure.description}` : '地址可能无法访问。';
+			status.createEl('p', {
+				cls: 'moyu-empty-hint',
+				text: `${failure.url} ｜ ${reason}`,
+			});
+			status.createEl('p', {
+				cls: 'moyu-empty-hint',
+				text: '检查网址是否正确，或在设置里更换站点。',
+			});
+			const retry = status.createEl('button', { cls: 'mod-cta', text: '重试' });
+			retry.addEventListener('click', () => {
+				this.clearStatus();
+				const site = this.findSite(this.siteId);
+				if (site) {
+					this.loadSite(site);
+				}
+			});
+			const settings = status.createEl('button', { text: '打开设置' });
+			settings.addEventListener('click', () => {
+				this.openPluginSettings();
 			});
 		});
 	}
@@ -263,7 +384,7 @@ export class MoyuWebView extends ItemView {
 		this.siteId = site.id;
 		this.plugin.settings.activeSiteId = site.id;
 		await this.plugin.saveSettings();
-		await this.pane?.load(site.url);
+		this.loadSite(site);
 		this.refreshTabHeader();
 	}
 
@@ -314,6 +435,11 @@ export class MoyuWebView extends ItemView {
 	/** 视图可见且窗口处于激活状态时才发声，其余情况按开关暂停并静音。 */
 	private applyMediaState(): void {
 		if (!this.pane) {
+			return;
+		}
+		// 状态说明把网页藏起来时，旧页面可能还在后台播放声音，先静音。
+		if (this.statusKind) {
+			this.pane.setMuted(true);
 			return;
 		}
 		if (this.windowFocused && this.contentEl.isShown()) {

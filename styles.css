@@ -57,6 +57,16 @@
 	height: 100%;
 }
 
+/* 空网址或加载失败时藏起网页，用与零站点一致的说明占位 */
+.moyu-body.moyu-has-status webview {
+	display: none;
+}
+
+.moyu-status {
+	max-width: 420px;
+	word-break: break-word;
+}
+
 .moyu-empty {
 	margin: auto;
 	padding: var(--size-4-6);
