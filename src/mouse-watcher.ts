@@ -32,7 +32,6 @@ export interface MouseWatcherOptions {
 	intervalMs: () => number;
 	hideDelayMs: () => number;
 	tolerancePx: () => number;
-	hideOnBlur: () => boolean;
 	/** 弹窗打开等场景下暂停判定，避免误触发。 */
 	isBlocked?: () => boolean;
 	onLeave: () => void;
@@ -108,13 +107,7 @@ export class MouseWatcher {
 			return;
 		}
 
-		// 失焦判定放在位置判定之后：焦点在 webview 内部时 hasFocus 可能为 false，
-		// 若排在前面会在刚恢复显示的瞬间误判为「切到其他应用」。
-		if (this.options.hideOnBlur() && !this.options.doc.hasFocus()) {
-			this.triggerLeave();
-			return;
-		}
-
+		// 窗口失焦由 WindowFocusWatcher 统一处理，这里只管光标离开。
 		const now = Date.now();
 		if (this.outsideSince === null) {
 			this.outsideSince = now;

@@ -338,7 +338,6 @@ export class MoyuWebView extends ItemView {
 			intervalMs: () => this.plugin.settings.pollIntervalMs,
 			hideDelayMs: () => this.plugin.settings.hideDelayMs,
 			tolerancePx: () => this.plugin.settings.edgeTolerancePx,
-			hideOnBlur: () => this.plugin.settings.hideOnBlur,
 			isBlocked: () => this.contentEl.ownerDocument.querySelector('.modal-container') !== null,
 			onLeave: () => {
 				this.plugin.handleMouseLeave(this.leaf);
@@ -353,9 +352,29 @@ export class MoyuWebView extends ItemView {
 			onChange: (focused) => {
 				this.windowFocused = focused;
 				this.syncVisibility();
+				if (!focused) {
+					this.fallbackOnBlur();
+				}
 			},
 		});
 		this.focusWatcher.attach();
+	}
+
+	/**
+	 * 窗口失焦时直接回退一次，不再等待光标移出网页区域。
+	 * 只在网页是当前视图时生效：分屏里用户正在笔记侧操作，切走应用不应把笔记换掉。
+	 */
+	private fallbackOnBlur(): void {
+		if (!this.plugin.settings.hideOnBlur || !this.pane || !this.contentEl.isShown()) {
+			return;
+		}
+		if (this.app.workspace.getActiveViewOfType(MoyuWebView) !== this) {
+			return;
+		}
+		if (this.contentEl.ownerDocument.querySelector('.modal-container') !== null) {
+			return;
+		}
+		this.plugin.handleMouseLeave(this.leaf);
 	}
 
 	private createTabWatcher(): void {
