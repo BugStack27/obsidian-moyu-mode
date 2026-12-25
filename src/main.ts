@@ -1,11 +1,14 @@
 import { MarkdownView, Notice, Plugin, TFile, WorkspaceLeaf } from 'obsidian';
 import { FallbackManager } from './fallback';
 import { MoyuWebView, VIEW_TYPE_MOYU_WEB } from './moyu-view';
+import { createPublicApi, MoyuPublicApi } from './public-api';
 import { DEFAULT_SETTINGS, MoyuSettings, MoyuSettingTab } from './settings';
 
 export default class MoyuPlugin extends Plugin {
 	settings!: MoyuSettings;
 	fallback!: FallbackManager;
+	/** 供 Obsidian 官方 CLI eval 调用的只读 API。 */
+	api!: MoyuPublicApi;
 	/** 进入网页前最近一次激活的笔记 leaf，供 keep 模式回退使用。 */
 	lastNoteLeaf: WorkspaceLeaf | null = null;
 	/** 最近打开过的笔记文件，作为没有可用笔记标签时的兜底。 */
@@ -14,6 +17,7 @@ export default class MoyuPlugin extends Plugin {
 	async onload() {
 		await this.loadSettings();
 		this.fallback = new FallbackManager(this.app, this);
+		this.api = createPublicApi(this);
 		this.registerView(VIEW_TYPE_MOYU_WEB, (leaf) => new MoyuWebView(leaf, this));
 
 		this.lastNoteFile = this.app.workspace.getActiveFile();

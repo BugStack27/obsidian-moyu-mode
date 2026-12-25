@@ -15,6 +15,7 @@ An Obsidian plugin that opens a website as a workspace tab and switches back to 
 - **Quiet while hidden** — pause playing media and mute the page when the tab is hidden or Obsidian loses focus (optional).
 - **Toolbar** — site switcher, current address, back, forward and reload. `target="_blank"` links open in the same tab instead of popping a new window.
 - **Self-explaining empty state** — when no site is configured, the tab says so and offers a button into the settings.
+- **Scriptable read-only API with self-discovery** — exposes `app.plugins.plugins['moyu-mode'].api` for Obsidian's official CLI (`obsidian eval`). Agents call `api.tools()` to discover every available tool (name, description, API path, parameters, return value, CLI example) before reading the current web URL, verified selection or page body — no third-party plugin required.
 
 ## Installation
 
@@ -37,6 +38,16 @@ Manual install: download `main.js`, `manifest.json` and `styles.css` from [Relea
 4. Hover the tab header to bring the page back, or click the tab.
 
 First-time users start with an empty site list; the web tab links straight to the settings.
+
+### Reading state from an external agent
+
+With Obsidian's CLI enabled, run from the vault directory:
+
+```bash
+obsidian eval 'code=(async () => { const api = app.plugins.plugins["moyu-mode"].api; return { web: api.getCurrentWebState(), selection: await api.getSelection(), status: await api.getSelectionStatus() }; })()'
+```
+
+Call `obsidian eval "code=app.plugins.plugins['moyu-mode'].api.tools()"` first to discover all available tools and their CLI examples. `api` also provides `getPageText()` and `getCurrentWebState()`. Requires Obsidian 1.12+ with CLI enabled; no third-party plugin or HTTP server is needed.
 
 ## Settings
 
@@ -63,8 +74,9 @@ Settings are stored in the plugin's `data.json`.
 - **Session data stays local.** The webview uses the persistent session partition `persist:moyu`, which keeps cookies and site storage inside Obsidian's own user-data folder — not in your vault and not synced with it.
 - **Cursor polling.** While the page is visible, the plugin reads the screen cursor position at the poll interval through Electron's screen API. The position is only compared against the page rectangle; it is never stored or logged.
 - **Vault access.** Random mode enumerates Markdown file paths (`vault.getMarkdownFiles()`) to pick a note. Other modes read no notes. The plugin writes only its own `data.json`.
-- **Injected script.** When a page finishes loading, a small script is injected to keep `target="_blank"` links in the same tab; media is paused via `executeJavaScript` when the page is hidden. No page content is read or sent anywhere.
+- **Injected script.** When a page finishes loading, a small script is injected to keep `target="_blank"` links in the same tab, pause media when hidden, and cache the user's active text selection for verification. Selection text is accepted only when it appears in the page body (`inPage: true`); the last verified selection is cached until the next main-frame navigation. No content is read or sent unless you explicitly invoke the plugin API via Obsidian's CLI; no push, no telemetry.
 - **Paused while modal dialogs are open**, so leaving the page to use a dialog does not trigger a fallback.
+- **Official CLI API.** `obsidian eval` can call `app.plugins.plugins['moyu-mode'].api` to read the current web tab's URL, selection, selection status and body text. The CLI has the same privileges as plugins and is off by default (**Settings → General → Advanced → Command line interface**); enabling it is your choice.
 
 ## Compatibility
 
@@ -113,6 +125,7 @@ Pushing the tag makes GitHub Actions run the type check and build, then publish 
 - **隐藏时安静**：网页被切走或 Obsidian 失焦时，可以选择暂停正在播放的音视频并静音。
 - **工具栏**：站点切换、当前地址、后退、前进、刷新；`target="_blank"` 的链接会留在当前标签内打开，不弹新窗口。
 - **空状态说明**：还没配置站点时，网页标签会说明情况，并直接给出进入设置的按钮。
+- **可供脚本调用的只读 API 与能力自发现**：通过 Obsidian 官方 CLI (`obsidian eval`) 访问 `app.plugins.plugins['moyu-mode'].api`，先调用 `api.tools()` 即可获取所有工具的名称、简介、API 路径、参数与 CLI 示例，再读取当前网页地址、经校验的划选文本与页面正文，无需第三方插件。
 
 ### 安装
 
@@ -139,6 +152,16 @@ Pushing the tag makes GitHub Actions run the type check and build, then publish 
 
 首次使用时站点列表为空，网页标签会直接把入口给到设置页。
 
+### 供外部 Agent 读取状态
+
+在 Obsidian 中开启命令行界面后，于笔记仓库目录执行：
+
+```bash
+obsidian eval 'code=(async () => { const api = app.plugins.plugins["moyu-mode"].api; return { web: api.getCurrentWebState(), selection: await api.getSelection(), status: await api.getSelectionStatus() }; })()'
+```
+
+先执行 `obsidian eval "code=app.plugins.plugins['moyu-mode'].api.tools()"` 获取完整工具清单（含可直接复制的 `cli` 命令）；另有 `api.getPageText()` 返回页面正文。需 Obsidian 1.12+ 且开启 CLI，不依赖任何第三方插件或本地服务。
+
 ### 设置
 
 | 设置项        | 默认值     | 说明                               |
@@ -164,8 +187,9 @@ Pushing the tag makes GitHub Actions run the type check and build, then publish 
 - **登录态留在本地**：webview 使用持久化会话分区 `persist:moyu`，Cookie 和站点存储保存在 Obsidian 自己的用户数据目录里，不写入库、也不随库同步。
 - **光标轮询**：网页可见时，插件按轮询间隔通过 Electron 的屏幕接口读取系统光标位置，只用于和网页矩形做比较，不保存、不记录。
 - **库内访问**：随机模式下会枚举库中的 Markdown 文件路径（`vault.getMarkdownFiles()`）来挑一篇笔记；其他模式不读取笔记。插件只写自己的 `data.json`。
-- **注入脚本**：网页加载完成后注入一小段脚本，把 `target="_blank"` 的链接留在当前标签内；网页隐藏或 Obsidian 失焦时通过 `executeJavaScript` 暂停媒体，回来后续播此前由插件暂停的内容。不读取、不上传页面内容。
+- **注入脚本**：网页加载完成后注入一小段脚本，把 `target="_blank"` 的链接留在当前标签内、隐藏时暂停媒体，并在划选活跃时缓存文本用于校验。只有文本确实出现在页面正文中（`inPage: true`）才视为真实选区；缓存仅保留最后一次划选，主框架导航时清空。不主动读取、不上传页面内容。
 - **弹窗打开时暂停判定**，在对话框里操作不会被当成「离开网页」而误触发回退。
+- **官方 CLI 只读 API**：启用 Obsidian 的命令行界面后，`obsidian eval` 可调用 `app.plugins.plugins['moyu-mode'].api` 读取当前网页地址、划选文本、选区状态与页面正文。CLI 权限等同插件本身，默认关闭，需要在 **设置 → 常规 → 高级 → 命令行界面** 手动开启；不主动推送、不收集遥测。
 
 ### 兼容性
 

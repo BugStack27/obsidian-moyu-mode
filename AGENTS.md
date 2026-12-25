@@ -79,6 +79,25 @@ npm run build
 
 ## Testing
 
+### 测试仓库（test vault）
+
+- 本机测试仓库：`D:\job\obsidian\test-vault\test-plugin`（Obsidian vault；已启用插件见 `.obsidian/community-plugins.json`，装有 hot-reload）。
+- 插件目录**用目录联接指向本项目根，不要复制文件**：
+    ```
+    New-Item -ItemType Junction `
+      -Path 'D:\job\obsidian\test-vault\test-plugin\.obsidian\plugins\moyu-mode' `
+      -Target 'D:\job\obsidian\obsidian-moyu-mode'
+    ```
+    联接目录名必须等于 `manifest.json` 的 `id`（当前 `moyu-mode`）。联接后 `main.js` / `manifest.json` / `styles.css` 与 `data.json` 都直接落在项目根（已在 `.gitignore` 中排除）。
+- **每次新增功能后必须更新测试插件仓库**：
+    1. 执行 `npm run build`（与 `npm run lint`），让联接目录里的 `main.js` / `styles.css` 成为最新产物；
+    2. 在测试仓库的 `MoyuMode测试/` 下新增或更新对应测试笔记，写明新功能的验证步骤；
+    3. 若 `manifest.json` 的 `id` 变更，同步改名联接目录并更新 `.obsidian/community-plugins.json`；
+    4. 在交付说明里写明已更新测试仓库。
+- 测试笔记与测试数据只留在测试仓库内；不要在测试仓库里改源码，也不要把它当作本项目目录提交。
+
+### 手工安装（无测试仓库时）
+
 - Manual install for testing: copy `main.js`, `manifest.json`, `styles.css` (if any) to:
     ```
     <Vault>/.obsidian/plugins/<plugin-id>/
@@ -136,6 +155,7 @@ Follow Obsidian's **Developer Policies** and **Plugin Guidelines**. In particula
 - Bundle everything into `main.js` (no unbundled runtime deps).
 - Avoid Node/Electron APIs if you want mobile compatibility; set `isDesktopOnly` accordingly.
 - Prefer `async/await` over promise chains; handle errors gracefully.
+- **External capabilities go through `src/public-api.ts`** (`app.plugins.plugins['moyu-mode'].api`, used via Obsidian's official CLI `obsidian eval`); do not add third-party host/HTTP/MCP bridges.
 
 ## Mobile
 

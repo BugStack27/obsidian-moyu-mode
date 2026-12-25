@@ -24,6 +24,7 @@ export class MoyuWebView extends ItemView {
 	private statusEl: HTMLElement | null = null;
 	private statusKind: 'empty' | 'error' | null = null;
 	private statusKey = '';
+	private persistedUrl = '';
 	private eventsBound = false;
 
 	constructor(leaf: WorkspaceLeaf, private readonly plugin: MoyuPlugin) {
@@ -43,7 +44,7 @@ export class MoyuWebView extends ItemView {
 	}
 
 	getState(): Record<string, unknown> {
-		return { siteId: this.siteId };
+		return { siteId: this.siteId, url: this.pane?.getCurrentUrl() ?? '' };
 	}
 
 	async setState(state: unknown, result: ViewStateResult): Promise<void> {
@@ -67,6 +68,7 @@ export class MoyuWebView extends ItemView {
 		this.statusEl = null;
 		this.statusKind = null;
 		this.statusKey = '';
+		this.persistedUrl = '';
 
 		const sites = this.plugin.settings.sites;
 		this.siteId = this.resolveSiteId(sites);
@@ -97,6 +99,7 @@ export class MoyuWebView extends ItemView {
 		this.statusEl = null;
 		this.statusKind = null;
 		this.statusKey = '';
+		this.persistedUrl = '';
 		this.contentEl.removeClass('moyu-view');
 	}
 
@@ -108,6 +111,16 @@ export class MoyuWebView extends ItemView {
 		this.dropdown = null;
 		await this.onOpen();
 		this.refreshTabHeader();
+	}
+
+	/** 当前视图持有的 webview，供外部能力读取网页内容。 */
+	getPane(): WebviewPane | null {
+		return this.pane;
+	}
+
+	/** 视图是否在布局中可见。 */
+	isVisible(): boolean {
+		return this.contentEl.isShown();
 	}
 
 	/** 停止鼠标轮询、标签头监听与窗口焦点监听，插件卸载或视图关闭时调用。 */
@@ -223,6 +236,11 @@ export class MoyuWebView extends ItemView {
 		if (this.addressEl) {
 			this.addressEl.setText(state.url);
 			this.addressEl.title = state.url;
+		}
+		// 地址变化时让 Obsidian 把 getState().url 落盘到 workspace.json，供纯文件契约读取。
+		if (state.url && state.url !== this.persistedUrl) {
+			this.persistedUrl = state.url;
+			this.app.workspace.requestSaveLayout();
 		}
 	}
 

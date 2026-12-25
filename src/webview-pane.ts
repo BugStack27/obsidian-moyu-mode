@@ -27,6 +27,108 @@ export interface LoadFailure {
 	code: number;
 }
 
+/** 最后一次划选的校验状态：inPage 为 true 才视为真实选区。 */
+export interface SelectionState {
+	text: string;
+	source: 'current' | 'cache' | 'none' | 'invalid';
+	inPage: boolean;
+	currentInPage: boolean;
+	at: number;
+	url: string;
+	frames?: number;
+	bodyLength?: number;
+	currentRaw?: string;
+	cachedRaw?: string;
+	iframeSrcs?: string[];
+	boundFrames?: number;
+}
+
+const PAGE_TEXT_PROBE = `
+	(() => {
+		const bodies = [];
+		const visit = (win) => {
+			try { if (!win.document?.body) return; } catch (_) { return; }
+			bodies.push(String(win.document.body.innerText ?? ''));
+			try {
+				for (const el of Array.from(win.document.querySelectorAll('iframe'))) {
+					if (el.contentWindow) visit(el.contentWindow);
+				}
+			} catch (_) {}
+		};
+		visit(window);
+		return bodies.join('\\n');
+	})()
+`;
+
+const SELECTION_PROBE = `
+	(() => {
+		window.__moyuBindSelection?.();
+		const norm = (s) => String(s ?? '').replace(/\\s+/g, ' ').trim();
+		const frames = [];
+		const visit = (win) => {
+			try { if (!win.document?.body) return; } catch (_) { return; }
+			frames.push(win);
+			try {
+				for (const el of Array.from(win.document.querySelectorAll('iframe'))) {
+					if (el.contentWindow) visit(el.contentWindow);
+				}
+			} catch (_) {}
+		};
+		visit(window);
+		const bodies = [];
+		let current = '';
+		for (const w of frames) {
+			try {
+				bodies.push(String(w.document.body.innerText ?? ''));
+				const sel = String(w.getSelection()?.toString() ?? '');
+				if (sel && !current) current = sel;
+			} catch (_) {}
+		}
+		const body = norm(bodies.join(' '));
+		const cached = String(window.__moyuLastSelection ?? '');
+		const inBody = (t) => !!t && body.includes(norm(t));
+		const currentValid = inBody(current);
+		const cachedValid = inBody(cached);
+		let text = '';
+		let source = 'none';
+		if (currentValid) {
+			window.__moyuLastSelection = current;
+			text = current;
+			source = 'current';
+		} else if (cachedValid) {
+			text = cached;
+			source = 'cache';
+		} else {
+			window.__moyuLastSelection = '';
+			source = current || cached ? 'invalid' : 'none';
+		}
+		const iframeSrcs = [];
+		const collectSrcs = (w) => {
+			try {
+				for (const el of Array.from(w.document.querySelectorAll('iframe'))) {
+					iframeSrcs.push(String(el.getAttribute('src') ?? '').slice(0, 120));
+					if (el.contentWindow) collectSrcs(el.contentWindow);
+				}
+			} catch (_) {}
+		};
+		collectSrcs(window);
+		return JSON.stringify({
+			text,
+			source,
+			inPage: inBody(text),
+			currentInPage: currentValid,
+			cachedInPage: cachedValid,
+			frames: frames.length,
+			boundFrames: frames.filter((w) => w.__moyuFrameBound).length,
+			bodyLength: body.length,
+			currentRaw: current.slice(0, 100),
+			cachedRaw: cached.slice(0, 100),
+			iframeSrcs: iframeSrcs.slice(0, 12),
+			url: location.href
+		});
+	})()
+`;
+
 export interface WebviewPaneOptions {
 	onOpenUrl: (url: string) => void;
 	onNavigate?: (state: NavigationState) => void;
@@ -55,10 +157,12 @@ export class WebviewPane {
 		this.webview.addEventListener('dom-ready', () => {
 			this.ready = true;
 			this.injectClickInterceptor();
+			this.injectSelectionCache();
 			this.emitNavigation();
 		});
 
 		this.webview.addEventListener('did-navigate', () => {
+			this.clearSelectionCache();
 			this.options.onCommitted?.();
 			this.emitNavigation();
 		});
@@ -153,6 +257,18 @@ export class WebviewPane {
 		return this.currentUrl;
 	}
 
+	/** 浏览器当前真实地址（含页内导航），供外部查询用户正在看的页面。 */
+	getCurrentUrl(): string {
+		if (!this.ready) {
+			return this.currentUrl;
+		}
+		try {
+			return this.webview.getURL() || this.currentUrl;
+		} catch {
+			return this.currentUrl;
+		}
+	}
+
 	setMuted(muted: boolean): void {
 		if (!this.ready) {
 			return;
@@ -174,6 +290,67 @@ export class WebviewPane {
 		} catch {
 			return false;
 		}
+	}
+
+	/** 读取经页面正文校验的真实选区；隐藏标签读不到当前选区时回退到最近一次缓存。 */
+	async getSelection(): Promise<string> {
+		return (await this.probeSelection()).text;
+	}
+
+	/** 返回最后一次划选的完整校验状态，供外部判断选区是否真实。 */
+	async getSelectionStatus(): Promise<string> {
+		return JSON.stringify(await this.probeSelection());
+	}
+
+	private async probeSelection(): Promise<SelectionState> {
+		if (!this.ready) {
+			return {
+				text: '',
+				source: 'none',
+				inPage: false,
+				currentInPage: false,
+				at: Date.now(),
+				url: this.currentUrl,
+			};
+		}
+		try {
+			const raw = await this.webview.executeJavaScript(SELECTION_PROBE);
+			const parsed = typeof raw === 'string' ? JSON.parse(raw) as Partial<SelectionState> : {};
+			const state: SelectionState = {
+				text: typeof parsed.text === 'string' ? parsed.text : '',
+				source: parsed.source ?? 'none',
+				inPage: parsed.inPage === true,
+				currentInPage: parsed.currentInPage === true,
+				at: Date.now(),
+				url: typeof parsed.url === 'string' ? parsed.url : this.currentUrl,
+				frames: typeof parsed.frames === 'number' ? parsed.frames : undefined,
+				bodyLength: typeof parsed.bodyLength === 'number' ? parsed.bodyLength : undefined,
+				currentRaw: typeof parsed.currentRaw === 'string' ? parsed.currentRaw : undefined,
+				cachedRaw: typeof parsed.cachedRaw === 'string' ? parsed.cachedRaw : undefined,
+				iframeSrcs: Array.isArray(parsed.iframeSrcs) ? parsed.iframeSrcs : undefined,
+				boundFrames: typeof parsed.boundFrames === 'number' ? parsed.boundFrames : undefined,
+			};
+			return state;
+		} catch (error) {
+			console.error('摸鱼模式：校验选区失败', error);
+			return {
+				text: '',
+				source: 'invalid',
+				inPage: false,
+				currentInPage: false,
+				at: Date.now(),
+				url: this.currentUrl,
+			};
+		}
+	}
+
+	/** 读取页面正文文本（含可读的同源 iframe）。 */
+	async getPageText(): Promise<string> {
+		if (!this.ready) {
+			return '';
+		}
+		const result = await this.webview.executeJavaScript(PAGE_TEXT_PROBE);
+		return typeof result === 'string' ? result : '';
 	}
 
 	/** 记下正在播放的媒体并暂停，恢复后由 resumeMedia 续播。 */
@@ -245,6 +422,54 @@ export class WebviewPane {
 			canGoForward: this.canGoForward(),
 			url: resolved,
 		});
+	}
+
+	/** 选区活跃时记录文本：窗口失焦或标签隐藏后 getSelection() 读不到，需要这份缓存。 */
+	private injectSelectionCache(): void {
+		this.webview
+			.executeJavaScript(`
+				(() => {
+					if (window.__moyuSelectionBound) return;
+					window.__moyuSelectionBound = true;
+					const keep = (event) => {
+						try {
+							const target = event?.target;
+							const doc = target?.nodeType === 9 ? target : (target?.ownerDocument ?? document);
+							const win = doc.defaultView ?? window;
+							const text = String(win.getSelection()?.toString() ?? '');
+							if (text) window.__moyuLastSelection = text;
+						} catch (_) {}
+					};
+					const bind = (win) => {
+						try {
+							if (!win.document?.body || win.__moyuFrameBound) return;
+							win.__moyuFrameBound = true;
+							win.document.addEventListener('selectionchange', keep, true);
+							win.document.addEventListener('mouseup', keep, true);
+							win.document.addEventListener('keyup', keep, true);
+							for (const el of Array.from(win.document.querySelectorAll('iframe'))) {
+								if (el.contentWindow) bind(el.contentWindow);
+							}
+						} catch (_) {}
+					};
+					window.__moyuBindSelection = () => bind(window);
+					window.addEventListener('load', window.__moyuBindSelection, true);
+					bind(window);
+				})();
+			`)
+			.catch(() => {
+				// 页面禁止脚本注入时无缓存，getSelection() 仍尝试实时读取。
+			});
+	}
+
+	/** 主框架导航后清掉旧页面选区，避免跨页面返回无关文本。 */
+	private clearSelectionCache(): void {
+		if (!this.ready) {
+			return;
+		}
+		this.webview
+			.executeJavaScript('window.__moyuLastSelection = "";')
+			.catch(() => {});
 	}
 
 	/**
