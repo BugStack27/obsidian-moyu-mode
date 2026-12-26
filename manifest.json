@@ -1,7 +1,7 @@
 {
 	"id": "moyu-mode",
 	"name": "Moyu Mode",
-	"version": "1.1.0",
+	"version": "1.2.0",
 	"minAppVersion": "1.2.3",
 	"description": "Open web pages as workspace tabs and switch back to your notes when the cursor leaves the page.",
 	"author": "bugstack27",
