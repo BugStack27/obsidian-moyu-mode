@@ -40,8 +40,14 @@
 }
 
 .moyu-nav,
-.moyu-refresh {
+.moyu-refresh,
+.moyu-pin {
 	flex: 0 0 auto;
+}
+
+.moyu-pin.is-active {
+	color: var(--text-accent);
+	background-color: var(--background-modifier-hover);
 }
 
 .moyu-body {

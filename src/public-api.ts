@@ -15,6 +15,8 @@ export interface MoyuWebState {
 	visible: boolean;
 	/** 视图是否为当前激活标签。 */
 	active: boolean;
+	/** 网页是否被钉住（不因鼠标离开或窗口失焦自动切换）。 */
+	pinned: boolean;
 }
 
 /**
@@ -79,6 +81,7 @@ export function createPublicApi(plugin: MoyuPlugin): MoyuPublicApi {
 				title: view.getDisplayText(),
 				visible: view.isVisible(),
 				active: plugin.app.workspace.getActiveViewOfType(MoyuWebView) === view,
+				pinned: view.isPinned(),
 			};
 		},
 		getSelection: () => readFromWebview(plugin, (pane) => pane.getSelection()),

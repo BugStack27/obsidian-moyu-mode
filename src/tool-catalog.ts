@@ -47,11 +47,11 @@ export const TOOL_CATALOG: readonly MoyuToolDescriptor[] = [
 	},
 	{
 		name: 'getCurrentWebState',
-		description: '获取当前摸鱼网页标签的只读状态快照（站点 id、真实地址、标题、可见与激活状态）。',
+		description: '获取当前摸鱼网页标签的只读状态快照（站点 id、真实地址、标题、可见、激活与钉住状态）。',
 		api: `${API}.getCurrentWebState()`,
 		signature: 'getCurrentWebState(): MoyuWebState | null',
 		parameters: [],
-		returns: 'MoyuWebState 对象；未打开网页标签时返回 null。',
+		returns: 'MoyuWebState 对象，含 siteId、url、title、visible、active、pinned；未打开网页标签时返回 null。',
 		async: false,
 		cli: cli(`${API}.getCurrentWebState()`),
 	},

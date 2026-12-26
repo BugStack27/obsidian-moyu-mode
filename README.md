@@ -13,7 +13,8 @@ An Obsidian plugin that opens a website as a workspace tab and switches back to 
 - **Three fallback modes** — keep the last active note (falling back to any open note, then the most recently opened file), always jump to one fixed note, or open a random note from the whole vault or from selected folders. The last ten random notes are avoided until the pool runs out.
 - **Come back by hovering** — hover the tab header for a configurable delay to return to the page, or click the tab as usual.
 - **Quiet while hidden** — pause playing media and mute the page when the tab is hidden or Obsidian loses focus (optional).
-- **Toolbar** — site switcher, current address, back, forward and reload. `target="_blank"` links open in the same tab instead of popping a new window.
+- **Pin the page** — the pin button in the toolbar stops automatic switching: while pinned, moving the cursor away or losing window focus keeps the page in place, and cursor polling is paused. The pinned state is saved with the workspace. Manual switching and hover-to-return still work as usual.
+- **Toolbar** — site switcher, current address, back, forward, reload and pin. `target="_blank"` links open in the same tab instead of popping a new window.
 - **Self-explaining empty state** — when no site is configured, the tab says so and offers a button into the settings.
 - **Scriptable read-only API with self-discovery** — exposes `app.plugins.plugins['moyu-mode'].api` for Obsidian's official CLI (`obsidian eval`). Agents call `api.tools()` to discover every available tool (name, description, API path, parameters, return value, CLI example) before reading the current web URL, verified selection or page body — no third-party plugin required.
 
@@ -123,7 +124,8 @@ Pushing the tag makes GitHub Actions run the type check and build, then publish 
 - **三种回退方式**：保持当前笔记（依次退到任意打开的笔记、最近打开的文件）、始终打开指定笔记、或从全库 / 指定文件夹里随机打开一篇笔记。最近出现的十篇随机笔记会被避开，直到候选池用完。
 - **悬停返回**：把光标移到网页标签头上停留一小段可配置的时间即可回到网页，也可以像平常一样点击标签。
 - **隐藏时安静**：网页被切走或 Obsidian 失焦时，可以选择暂停正在播放的音视频并静音。
-- **工具栏**：站点切换、当前地址、后退、前进、刷新；`target="_blank"` 的链接会留在当前标签内打开，不弹新窗口。
+- **钉住网页**：工具栏的图钉按钮开启后不再自动切换——鼠标离开网页或窗口失焦都保持当前页面，同时暂停光标轮询；钉住状态随工作区保存。手动切换标签与悬停标签头返回仍照常生效。
+- **工具栏**：站点切换、当前地址、后退、前进、刷新、钉住；`target="_blank"` 的链接会留在当前标签内打开，不弹新窗口。
 - **空状态说明**：还没配置站点时，网页标签会说明情况，并直接给出进入设置的按钮。
 - **可供脚本调用的只读 API 与能力自发现**：通过 Obsidian 官方 CLI (`obsidian eval`) 访问 `app.plugins.plugins['moyu-mode'].api`，先调用 `api.tools()` 即可获取所有工具的名称、简介、API 路径、参数与 CLI 示例，再读取当前网页地址、经校验的划选文本与页面正文，无需第三方插件。
 

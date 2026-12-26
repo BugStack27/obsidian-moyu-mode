@@ -19,6 +19,9 @@ export class MoyuWebView extends ItemView {
 	private mediaPaused = false;
 	private backButton: HTMLButtonElement | null = null;
 	private forwardButton: HTMLButtonElement | null = null;
+	/** 钉住后不因鼠标离开或窗口失焦自动回退，只受手动切换影响。 */
+	private pinned = false;
+	private pinButton: HTMLButtonElement | null = null;
 	private addressEl: HTMLElement | null = null;
 	private bodyEl: HTMLElement | null = null;
 	private statusEl: HTMLElement | null = null;
@@ -44,14 +47,17 @@ export class MoyuWebView extends ItemView {
 	}
 
 	getState(): Record<string, unknown> {
-		return { siteId: this.siteId, url: this.pane?.getCurrentUrl() ?? '' };
+		return { siteId: this.siteId, url: this.pane?.getCurrentUrl() ?? '', pinned: this.pinned };
 	}
 
 	async setState(state: unknown, result: ViewStateResult): Promise<void> {
-		if (state && typeof state === 'object' && 'siteId' in state) {
-			const siteId = (state as { siteId?: unknown }).siteId;
-			if (typeof siteId === 'string') {
-				this.siteId = siteId;
+		if (state && typeof state === 'object') {
+			const raw = state as { siteId?: unknown; pinned?: unknown };
+			if (typeof raw.siteId === 'string') {
+				this.siteId = raw.siteId;
+			}
+			if (typeof raw.pinned === 'boolean') {
+				this.pinned = raw.pinned;
 			}
 		}
 		await super.setState(state, result);
@@ -63,6 +69,7 @@ export class MoyuWebView extends ItemView {
 		this.contentEl.addClass('moyu-view');
 		this.backButton = null;
 		this.forwardButton = null;
+		this.pinButton = null;
 		this.addressEl = null;
 		this.bodyEl = null;
 		this.statusEl = null;
@@ -95,6 +102,7 @@ export class MoyuWebView extends ItemView {
 		this.pane?.destroy();
 		this.pane = null;
 		this.dropdown = null;
+		this.pinButton = null;
 		this.bodyEl = null;
 		this.statusEl = null;
 		this.statusKind = null;
@@ -121,6 +129,11 @@ export class MoyuWebView extends ItemView {
 	/** 视图是否在布局中可见。 */
 	isVisible(): boolean {
 		return this.contentEl.isShown();
+	}
+
+	/** 网页是否被钉住：钉住后鼠标离开与窗口失焦都不会自动回退。 */
+	isPinned(): boolean {
+		return this.pinned;
 	}
 
 	/** 停止鼠标轮询、标签头监听与窗口焦点监听，插件卸载或视图关闭时调用。 */
@@ -208,6 +221,41 @@ export class MoyuWebView extends ItemView {
 		refresh.addEventListener('click', () => {
 			this.pane?.reload();
 		});
+
+		this.pinButton = toolbar.createEl('button', {
+			cls: 'clickable-icon moyu-pin',
+			attr: { 'aria-pressed': 'false' },
+		});
+		setIcon(this.pinButton, 'pin');
+		this.renderPinState();
+		this.pinButton.addEventListener('click', () => {
+			this.setPinned(!this.pinned);
+		});
+	}
+
+	/** 钉住状态只影响按钮外观，不重建 webview。 */
+	private setPinned(pinned: boolean): void {
+		if (this.pinned === pinned) {
+			return;
+		}
+		this.pinned = pinned;
+		this.renderPinState();
+		// 钉住时停掉鼠标轮询，避免离开触发无意义的判定；取消后恢复。
+		this.syncVisibility();
+		// 让 workspace.json 落盘 pinned 状态，重载布局后仍保持钉住。
+		this.app.workspace.requestSaveLayout();
+	}
+
+	private renderPinState(): void {
+		const button = this.pinButton;
+		if (!button) {
+			return;
+		}
+		button.toggleClass('is-active', this.pinned);
+		button.setAttribute('aria-pressed', String(this.pinned));
+		const label = this.pinned ? '取消钉住（恢复自动切换）' : '钉住网页（不自动切换）';
+		button.setAttribute('aria-label', label);
+		button.title = label;
 	}
 
 	private createNavButton(
@@ -437,12 +485,13 @@ export class MoyuWebView extends ItemView {
 	/**
 	 * 可见时轮询鼠标，切到别的标签后停止轮询；隐藏或窗口失焦时暂停媒体。
 	 * 分屏时视图即使不是激活 leaf 也仍然可见，此时判定要继续工作。
+	 * 钉住期间不轮询，也不会因鼠标离开而回退。
 	 */
 	private syncVisibility(): void {
 		if (!this.pane) {
 			return;
 		}
-		if (this.contentEl.isShown()) {
+		if (this.contentEl.isShown() && !this.pinned) {
 			this.watcher?.start();
 		} else {
 			this.watcher?.stop();
@@ -484,6 +533,9 @@ export class MoyuWebView extends ItemView {
 			tolerancePx: () => this.plugin.settings.edgeTolerancePx,
 			isBlocked: () => this.contentEl.ownerDocument.querySelector('.modal-container') !== null,
 			onLeave: () => {
+				if (this.pinned) {
+					return;
+				}
 				this.plugin.handleMouseLeave(this.leaf);
 			},
 		});
@@ -509,7 +561,7 @@ export class MoyuWebView extends ItemView {
 	 * 只在网页是当前视图时生效：分屏里用户正在笔记侧操作，切走应用不应把笔记换掉。
 	 */
 	private fallbackOnBlur(): void {
-		if (!this.plugin.settings.hideOnBlur || !this.pane || !this.contentEl.isShown()) {
+		if (this.pinned || !this.plugin.settings.hideOnBlur || !this.pane || !this.contentEl.isShown()) {
 			return;
 		}
 		if (this.app.workspace.getActiveViewOfType(MoyuWebView) !== this) {
